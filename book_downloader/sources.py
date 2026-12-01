@@ -77,7 +77,8 @@ def search_gutenberg(title, log_fn=None, cancel_event=None, **_kwargs):
             timeout=REQUEST_TIMEOUT,
         )
         resp.raise_for_status()
-        data = resp.json().get("results") or []
+        payload = resp.json()
+        data = payload.get("results") or [] if isinstance(payload, dict) else []
     except (requests.exceptions.RequestException, ValueError) as exc:
         if log_fn:
             log_fn(f"  [!] Gutenberg error for '{title}': {exc}")
@@ -130,6 +131,8 @@ def fetch_archive_org_formats(ia_id, log_fn=None):
         )
         resp.raise_for_status()
         meta = resp.json()
+        if not isinstance(meta, dict):
+            return {}
     except (requests.exceptions.RequestException, ValueError) as exc:
         if log_fn:
             log_fn(f"  [!] Internet Archive error for '{ia_id}': {exc}")
@@ -170,7 +173,8 @@ def search_openlibrary(title, log_fn=None, cancel_event=None, **_kwargs):
             timeout=REQUEST_TIMEOUT,
         )
         resp.raise_for_status()
-        docs = resp.json().get("docs") or []
+        payload = resp.json()
+        docs = payload.get("docs") or [] if isinstance(payload, dict) else []
     except (requests.exceptions.RequestException, ValueError) as exc:
         if log_fn:
             log_fn(f"  [!] Open Library error for '{title}': {exc}")
@@ -249,7 +253,8 @@ def search_google_books(title, log_fn=None, on_rate_limit=None, cancel_event=Non
                 on_rate_limit()
             return results
         resp.raise_for_status()
-        items = resp.json().get("items") or []
+        payload = resp.json()
+        items = payload.get("items") or [] if isinstance(payload, dict) else []
     except requests.exceptions.HTTPError as exc:
         if exc.response is not None and exc.response.status_code == 429:
             if log_fn:

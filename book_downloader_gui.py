@@ -2,7 +2,7 @@
 """
 book_downloader_gui.py
 
-Entry point for Free Book Downloader — a desktop GUI for searching and
+Entry point for Free Book Downloader - a desktop GUI for searching and
 downloading free, public-domain books from Project Gutenberg, Open Library,
 and Google Books.
 """

@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
@@ -104,6 +105,9 @@ def _remove_if_exists(path: str) -> None:
 
 def download_file(url, dest_path, progress_cb=None, cancel_event=None):
     """Stream *url* into a `.part` temporary file and rename atomically on completion."""
+    scheme = urlparse(str(url or "")).scheme.lower()
+    if scheme not in ("http", "https"):
+        return False, "Unsupported download URL scheme."
     part_path = f"{dest_path}.part"
     created_part = False
     try:
