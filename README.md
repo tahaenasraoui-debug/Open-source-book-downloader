@@ -6,13 +6,13 @@
 A desktop GUI for finding and downloading books that are genuinely free
 and public domain, pulled from three sources:
 
-- **Project Gutenberg** — full catalogue of public-domain texts.
-- **Open Library / Internet Archive** — only items that are fully open
+- **Project Gutenberg:** full catalogue of public-domain texts.
+- **Open Library / Internet Archive:** only items that are fully open
   access. Borrow-only (DRM-restricted) items are detected and skipped
   automatically; this tool never attempts to bypass lending restrictions.
-- **Google Books** — only items Google's own API flags as public domain
+- **Google Books:** only items Google's own API flags as public domain
   *and* provides a direct download link for. Most Google Books results
-  are preview-only and won't appear here — that's expected.
+  are preview-only and won't appear here, which is expected.
 
 Shadow libraries (Anna's Archive, Z-Library, LibGen, etc.) are not
 supported and never will be, since they distribute copyrighted material
@@ -21,7 +21,7 @@ without a licence.
 ## Download
 
 Grab the latest Windows executable from the
-[Releases page](https://github.com/tahaenasraoui-debug/Open-source-book-downloader/releases/latest) — no Python required.
+[Releases page](https://github.com/tahaenasraoui-debug/Open-source-book-downloader/releases/latest) (no Python required).
 
 ## Screenshot
 
@@ -87,4 +87,4 @@ When reporting bugs, please include steps to reproduce, expected vs. actual beha
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT - see [LICENSE](LICENSE).
