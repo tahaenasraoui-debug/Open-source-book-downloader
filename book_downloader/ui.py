@@ -33,6 +33,26 @@ from book_downloader.sources import (
 )
 
 
+def _ui_font_family(platform: str | None = None) -> str:
+    """Select an appropriate UI sans-serif font family per operating system."""
+    plat = sys.platform if platform is None else platform
+    if plat == "win32":
+        return "Segoe UI"
+    if plat == "darwin":
+        return "Helvetica Neue"
+    return "DejaVu Sans"
+
+
+def _mono_font_family(platform: str | None = None) -> str:
+    """Select a readable monospace log font family per operating system."""
+    plat = sys.platform if platform is None else platform
+    if plat == "win32":
+        return "Consolas"
+    if plat == "darwin":
+        return "Menlo"
+    return "DejaVu Sans Mono"
+
+
 def enable_hidpi() -> None:
     """Enable sharp DPI scaling on Windows without failing on other OSes."""
     if sys.platform != "win32":
@@ -118,9 +138,10 @@ class BookDownloaderApp:
         with contextlib.suppress(tk.TclError):
             style.theme_use("clam")
 
-        default_font = ("Segoe UI", 10)
-        heading_font = ("Segoe UI", 14, "bold")
-        subtle_font = ("Segoe UI", 9)
+        ui_font = _ui_font_family()
+        default_font = (ui_font, 10)
+        heading_font = (ui_font, 14, "bold")
+        subtle_font = (ui_font, 9)
 
         style.configure(".", font=default_font, background=self.BG, foreground=self.TEXT)
         style.configure(
@@ -147,7 +168,7 @@ class BookDownloaderApp:
         style.configure("TButton", font=default_font, padding=(12, 7))
         style.configure(
             "Accent.TButton",
-            font=("Segoe UI", 10, "bold"),
+            font=(ui_font, 10, "bold"),
             padding=(14, 7),
             background=self.ACCENT,
             foreground="#ffffff",
@@ -182,7 +203,7 @@ class BookDownloaderApp:
         )
         style.configure(
             "Treeview.Heading",
-            font=("Segoe UI", 9, "bold"),
+            font=(_ui_font_family(), 9, "bold"),
             background="#e2e8f0",
             foreground=self.TEXT,
             relief="flat",
@@ -246,7 +267,7 @@ class BookDownloaderApp:
         search_row.columnconfigure(0, weight=1)
 
         self.query_var = tk.StringVar()
-        entry = ttk.Entry(search_row, textvariable=self.query_var, font=("Segoe UI", 11))
+        entry = ttk.Entry(search_row, textvariable=self.query_var, font=(_ui_font_family(), 11))
         entry.grid(row=0, column=0, sticky="ew", ipady=5)
         entry.bind("<Return>", lambda _e: self.start_search())
         self._entry = entry
@@ -287,7 +308,9 @@ class BookDownloaderApp:
             row=0, column=2, padx=(0, 6)
         )
         self.download_dir_var = tk.StringVar(value=default_download_dir())
-        dir_entry = ttk.Entry(options_row, textvariable=self.download_dir_var, font=("Segoe UI", 9))
+        dir_entry = ttk.Entry(
+            options_row, textvariable=self.download_dir_var, font=(_ui_font_family(), 9)
+        )
         dir_entry.grid(row=0, column=3, sticky="ew", ipady=2)
 
         ttk.Button(options_row, text="Browse...", command=self._choose_download_dir).grid(
@@ -388,7 +411,7 @@ class BookDownloaderApp:
             height=6,
             state="disabled",
             wrap="word",
-            font=("Consolas", 9),
+            font=(_mono_font_family(), 9),
             bg=self.PANEL_BG,
             fg=self.TEXT,
             relief="flat",
@@ -631,7 +654,7 @@ class BookDownloaderApp:
             if cancel_ev and cancel_ev.is_set():
                 status = "Search cancelled."
             elif google_rate_limited:
-                status = "Search complete (Google Books rate-limited: HTTP 429 — try again later)."
+                status = "Search complete (Google Books rate-limited: HTTP 429; try again later)."
             else:
                 status = "Search complete."
             self.root.after(0, self._finish_search, status)

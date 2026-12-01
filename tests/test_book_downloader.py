@@ -752,3 +752,30 @@ def test_cli_version_exits_zero():
     with pytest.raises(SystemExit) as exc:
         app_mod.main(["--version"])
     assert exc.value.code == 0
+
+
+def test_download_file_rejects_non_http_scheme(tmp_path):
+    dest = tmp_path / "book.epub"
+    ok, err = dl_mod.download_file("file:///etc/passwd", str(dest))
+    assert ok is False
+    assert "scheme" in (err or "").lower()
+
+
+def test_sources_handle_non_dict_json_payloads(monkeypatch):
+    bad_resp = MagicMock()
+    bad_resp.raise_for_status = MagicMock()
+    bad_resp.json.return_value = ["unexpected-list"]
+    monkeypatch.setattr(src_mod.SESSION, "get", MagicMock(return_value=bad_resp))
+
+    assert src_mod.search_gutenberg("test") == []
+    assert src_mod.search_openlibrary("test") == []
+    assert src_mod.search_google_books("test") == []
+    assert src_mod.fetch_archive_org_formats("ia1") == {}
+
+
+def test_cross_platform_font_selection():
+    assert ui_mod._ui_font_family("win32") == "Segoe UI"
+    assert ui_mod._ui_font_family("darwin") == "Helvetica Neue"
+    assert ui_mod._ui_font_family("linux") == "DejaVu Sans"
+    assert ui_mod._mono_font_family("win32") == "Consolas"
+    assert ui_mod._mono_font_family("linux") == "DejaVu Sans Mono"
