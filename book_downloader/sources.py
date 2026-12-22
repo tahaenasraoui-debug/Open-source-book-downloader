@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import datetime
+import html
+import re
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
 import requests
 
+from book_downloader.catalog import GUTENBERG_CATALOG, display_author, search_words
+
 REQUEST_TIMEOUT = 20
+RESULTS_PER_SOURCE = 20
+CATALOG_WAIT_SECONDS = 20
 
 # Cloudflare and similar CDNs sometimes stall requests carrying Python's
 # default User-Agent instead of returning a clean error, so we send a
@@ -70,6 +77,9 @@ def search_gutenberg(title, log_fn=None, cancel_event=None, **_kwargs):
     results = []
     if cancel_event and cancel_event.is_set():
         return results
+    if GUTENBERG_CATALOG.wait(CATALOG_WAIT_SECONDS):
+        return GUTENBERG_CATALOG.search(title, RESULTS_PER_SOURCE)
+    # No local catalogue yet: fall back to the (often slow) Gutendex service.
     try:
         resp = SESSION.get(
             "https://gutendex.com/books",
@@ -84,7 +94,7 @@ def search_gutenberg(title, log_fn=None, cancel_event=None, **_kwargs):
             log_fn(f"  [!] Gutenberg error for '{title}': {exc}")
         return results
 
-    for book in data[:5]:
+    for book in data[:RESULTS_PER_SOURCE]:
         if cancel_event and cancel_event.is_set():
             break
         formats = {}
@@ -111,6 +121,7 @@ def search_gutenberg(title, log_fn=None, cancel_event=None, **_kwargs):
                 "language": langs or "—",
                 "year": "—",
                 "info_url": f"https://www.gutenberg.org/ebooks/{id_str}" if id_str else "",
+                "cover": raw_formats.get("image/jpeg", ""),
                 "formats": formats,
             }
         )
@@ -158,6 +169,172 @@ def fetch_archive_org_formats(ia_id, log_fn=None):
     return formats
 
 
+def archive_cover(ia_id) -> str:
+    """Thumbnail of a scan. Google's scans start with a legal notice, not a cover: skip those."""
+    if str(ia_id).endswith("goog") or str(ia_id).startswith("bub_gb_"):
+        return ""
+    return f"https://archive.org/services/img/{quote(str(ia_id), safe='')}"
+
+
+def _archive_search(query: str, fields: str, rows: int) -> list[dict]:
+    resp = SESSION.get(
+        "https://archive.org/advancedsearch.php",
+        params={
+            "q": query,
+            "fl[]": fields,
+            "sort[]": "downloads desc",
+            "rows": rows,
+            "output": "json",
+        },
+        timeout=REQUEST_TIMEOUT,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+    response = payload.get("response") if isinstance(payload, dict) else None
+    return (response or {}).get("docs") or []
+
+
+def _open_archive_items(ia_ids: list[str]) -> dict[str, dict[str, str]]:
+    """Map each openly readable item in *ia_ids* to its formats, using a single request."""
+    safe_ids = [i for i in ia_ids if re.fullmatch(r"[\w.\-]+", str(i))]
+    if not safe_ids:
+        return {}
+    query = f"identifier:({' OR '.join(safe_ids)}) AND NOT access-restricted-item:true"
+    try:
+        docs = _archive_search(query, "identifier,format", len(safe_ids))
+        return {d["identifier"]: _archive_formats(d["identifier"], d.get("format")) for d in docs}
+    except (requests.exceptions.RequestException, ValueError, KeyError):
+        return {}
+
+
+def _archive_formats(ia_id: str, available) -> dict[str, str]:
+    """Usual download addresses for an item. resolve_download_url() confirms them later."""
+    names = set(_as_list(available))
+    encoded = quote(ia_id, safe="")
+    return {
+        label: f"https://archive.org/download/{encoded}/{encoded}{suffix}"
+        for label, wanted, suffix in _ARCHIVE_FORMATS
+        if names.intersection(wanted)
+    }
+
+
+# Scans made by libraries. The Archive also hosts user uploads of books that are still in
+# copyright, so results are limited to these collections and to expired US copyright.
+_ARCHIVE_LIBRARIES = (
+    "americana OR toronto OR europeanlibraries OR library_of_congress OR cdl OR "
+    "bostonpubliclibrary OR cornell OR university_of_illinois_urbana-champaign"
+)
+_ARCHIVE_FORMATS = (
+    ("EPUB", ("EPUB",), ".epub"),
+    ("PDF", ("Text PDF", "Additional Text PDF"), ".pdf"),
+    ("TXT", ("DjVuTXT",), "_djvu.txt"),
+)
+
+
+def last_public_domain_year(today: datetime.date | None = None) -> int:
+    """US copyright on published works ends 95 years after the year of publication."""
+    return (today or datetime.date.today()).year - 96
+
+
+def _as_list(value) -> list:
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def search_internet_archive(title, log_fn=None, cancel_event=None, **_kwargs):
+    """Search library scans held by the Internet Archive directly."""
+    words = search_words(title)
+    if not words or (cancel_event and cancel_event.is_set()):
+        return []
+    matching = " AND ".join(f'(title:"{w}" OR creator:"{w}")' for w in words)
+    query = (
+        f"{matching} AND mediatype:texts AND collection:({_ARCHIVE_LIBRARIES}) "
+        f"AND NOT access-restricted-item:true "
+        f"AND date:[1000-01-01 TO {last_public_domain_year()}-12-31]"
+    )
+    try:
+        docs = _archive_search(
+            query, "identifier,title,creator,year,language,format", RESULTS_PER_SOURCE
+        )
+    except (requests.exceptions.RequestException, ValueError) as exc:
+        if log_fn:
+            log_fn(f"  [!] Internet Archive error for '{title}': {exc}")
+        return []
+
+    results = []
+    for doc in docs:
+        ia_id = str(doc.get("identifier") or "")
+        formats = _archive_formats(ia_id, doc.get("format"))
+        if not ia_id or not formats:
+            continue
+        creators = _as_list(doc.get("creator"))
+        results.append(
+            {
+                "source": "Internet Archive",
+                "id": ia_id,
+                "title": " ".join(str((_as_list(doc.get("title")) or [title])[0]).split()),
+                "author": (display_author(creators[0]) if creators else "") or "Unknown",
+                "language": ", ".join(str(x).upper() for x in _as_list(doc.get("language"))[:3])
+                or "—",
+                "year": str(doc.get("year") or "—"),
+                "info_url": f"https://archive.org/details/{quote(ia_id, safe='')}",
+                "cover": archive_cover(ia_id),
+                "formats": formats,
+            }
+        )
+    return results
+
+
+def resolve_download_url(result: dict, label: str) -> str | None:
+    """Return the final URL for a format, checking the Archive's real file list first."""
+    url = (result.get("formats") or {}).get(label)
+    if result.get("source") not in ("Internet Archive", "Open Library"):
+        return url
+    return fetch_archive_org_formats(result["id"]).get(label)
+
+
+_SE_ITEM = re.compile(r'<li typeof="schema:Book" about="(/ebooks/[^"]+)"(.*?)</li>', re.S)
+_SE_NAME = re.compile(r'property="schema:name">([^<]+)<')
+_SE_IMAGE = re.compile(r'<img[^>]+src="([^"]+)"')
+
+
+def search_standard_ebooks(title, log_fn=None, cancel_event=None, **_kwargs):
+    """Search Standard Ebooks. Results link to the book's page, where the reader downloads it."""
+    if cancel_event and cancel_event.is_set():
+        return []
+    try:
+        resp = SESSION.get(
+            "https://standardebooks.org/ebooks", params={"query": title}, timeout=REQUEST_TIMEOUT
+        )
+        resp.raise_for_status()
+        page = resp.text
+    except requests.exceptions.RequestException as exc:
+        if log_fn:
+            log_fn(f"  [!] Standard Ebooks error for '{title}': {exc}")
+        return []
+    results = []
+    for path, body in _SE_ITEM.findall(page):
+        names = [html.unescape(n).strip() for n in _SE_NAME.findall(body)]
+        if "placeholder-cover" in body or "not-pd" in body or not names:
+            continue  # announced, but not published or not yet public domain
+        image = _SE_IMAGE.search(body)
+        results.append(
+            {
+                "source": "Standard Ebooks",
+                "id": path[len("/ebooks/") :],
+                "title": names[0],
+                "author": names[1] if len(names) > 1 else "Unknown",
+                "language": "EN",
+                "year": "—",
+                "info_url": f"https://standardebooks.org{path}",
+                "cover": f"https://standardebooks.org{image.group(1)}" if image else "",
+                "formats": {},
+            }
+        )
+    return results[:RESULTS_PER_SOURCE]
+
+
 def search_openlibrary(title, log_fn=None, cancel_event=None, **_kwargs):
     results = []
     if cancel_event and cancel_event.is_set():
@@ -166,9 +343,11 @@ def search_openlibrary(title, log_fn=None, cancel_event=None, **_kwargs):
         resp = SESSION.get(
             "https://openlibrary.org/search.json",
             params={
-                "q": title,
-                "limit": 8,
-                "fields": "key,title,author_name,ia,ebook_access,first_publish_year,language",
+                "q": f"{title} ebook_access:public",
+                "limit": RESULTS_PER_SOURCE,
+                "fields": (
+                    "key,title,author_name,ia,ebook_access,first_publish_year,language,cover_i"
+                ),
             },
             timeout=REQUEST_TIMEOUT,
         )
@@ -187,32 +366,35 @@ def search_openlibrary(title, log_fn=None, cancel_event=None, **_kwargs):
             continue
         if doc.get("ebook_access") in _OL_RESTRICTED_ACCESS:
             continue  # skip borrow-only / printdisabled before extra HTTP round-trips
-        candidates.append((doc, ia_ids[0]))
-        if len(candidates) >= 5:
-            break
+        candidates.append((doc, ia_ids))
 
     if not candidates or (cancel_event and cancel_event.is_set()):
         return results
 
-    with ThreadPoolExecutor(max_workers=min(5, len(candidates))) as pool:
-        future_to_doc = {
-            pool.submit(fetch_archive_org_formats, ia_id, log_fn=log_fn): (doc, ia_id)
-            for doc, ia_id in candidates
-        }
-        for fut in as_completed(future_to_doc):
-            if cancel_event and cancel_event.is_set():
-                break
-            doc, ia_id = future_to_doc[fut]
-            try:
-                formats = fut.result()
-            except Exception as exc:
-                if log_fn:
-                    log_fn(f"  [!] Internet Archive error for '{ia_id}': {exc}")
-                continue
+    open_items = _open_archive_items([i for _, ids in candidates for i in ids[:8]])
+    found = []
+    unchecked = []
+    for doc, ids in candidates:
+        ia_id = next((i for i in ids[:8] if open_items.get(i)), None)
+        if ia_id:
+            found.append((doc, ia_id, open_items[ia_id]))
+        elif not open_items:
+            unchecked.append((doc, ids[0]))  # the batch check failed; ask one by one
+
+    if unchecked:
+        with ThreadPoolExecutor(max_workers=min(8, len(unchecked))) as pool:
+            formats_list = pool.map(
+                lambda pair: fetch_archive_org_formats(pair[1], log_fn=log_fn), unchecked
+            )
+            found.extend((doc, i, fmts) for (doc, i), fmts in zip(unchecked, formats_list))
+
+    if not (cancel_event and cancel_event.is_set()):
+        for doc, ia_id, formats in found:
             if not formats:
                 continue
 
-            authors = ", ".join(doc.get("author_name") or []) or "Unknown"
+            authors = ", ".join((doc.get("author_name") or [])[:3]) or "Unknown"
+            cover_id = doc.get("cover_i")
             langs = ", ".join(str(lang).upper() for lang in (doc.get("language") or [])[:3] if lang)
             year = str(doc.get("first_publish_year") or "—")
             ol_key = str(doc.get("key") or "")
@@ -230,6 +412,11 @@ def search_openlibrary(title, log_fn=None, cancel_event=None, **_kwargs):
                     "language": langs or "—",
                     "year": year,
                     "info_url": info_url,
+                    "cover": (
+                        f"https://covers.openlibrary.org/b/id/{cover_id}-M.jpg"
+                        if cover_id
+                        else archive_cover(ia_id)
+                    ),
                     "formats": formats,
                 }
             )
@@ -243,7 +430,7 @@ def search_google_books(title, log_fn=None, on_rate_limit=None, cancel_event=Non
     try:
         resp = SESSION.get(
             "https://www.googleapis.com/books/v1/volumes",
-            params={"q": title, "maxResults": 5},
+            params={"q": title, "maxResults": RESULTS_PER_SOURCE, "filter": "free-ebooks"},
             timeout=REQUEST_TIMEOUT,
         )
         if resp.status_code == 429:
@@ -303,15 +490,19 @@ def search_google_books(title, log_fn=None, on_rate_limit=None, cancel_event=Non
                 "language": lang,
                 "year": year,
                 "info_url": str(info.get("infoLink") or ""),
+                "cover": str((info.get("imageLinks") or {}).get("thumbnail") or "").replace(
+                    "http://", "https://"
+                ),
                 "formats": formats,
             }
         )
     return results
 
 
-SOURCES = [search_gutenberg, search_openlibrary, search_google_books]
+SOURCES = [search_gutenberg, search_internet_archive, search_openlibrary, search_google_books]
 SOURCE_NAMES = {
     "Gutenberg": search_gutenberg,
+    "Internet Archive": search_internet_archive,
     "Open Library": search_openlibrary,
     "Google Books": search_google_books,
 }

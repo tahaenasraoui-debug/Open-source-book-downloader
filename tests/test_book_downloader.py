@@ -616,7 +616,11 @@ def test_search_gutenberg_and_openlibrary_include_book_ids(monkeypatch):
         "metadata": {"access-restricted-item": "false"},
         "files": [{"format": "EPUB", "name": "Moby Dick.epub"}],
     }
-    monkeypatch.setattr(app_mod.SESSION, "get", MagicMock(side_effect=[ol_resp, ia_resp]))
+    batch_resp = MagicMock()
+    batch_resp.json.return_value = {}  # batch check unavailable: falls back to one by one
+    monkeypatch.setattr(
+        app_mod.SESSION, "get", MagicMock(side_effect=[ol_resp, batch_resp, ia_resp])
+    )
 
     ol_results = app_mod.search_openlibrary("moby dick")
     assert len(ol_results) == 1
