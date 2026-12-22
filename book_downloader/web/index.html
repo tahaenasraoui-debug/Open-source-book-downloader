@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free Book Downloader</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-view="home">
+<canvas id="scene" aria-hidden="true"></canvas>
+<div id="labels" role="group" aria-label="Books found"></div>
+<div id="tip" hidden></div>
+
+<header>
+  <form id="search" role="search">
+    <input id="query" type="text" autocomplete="off" spellcheck="false" maxlength="200"
+      aria-label="Title or author" placeholder="Type a title or author" aria-describedby="status">
+    <button type="submit">Search</button>
+  </form>
+  <nav>
+    <button id="back" type="button" hidden>Back to the library</button>
+    <button id="shelf-button" type="button">My shelf <span id="shelf-count"></span></button>
+    <button id="simple" type="button">Simple mode</button>
+  </nav>
+  <p id="status" role="status"></p>
+</header>
+
+<section id="message" hidden></section>
+
+<article id="book" role="dialog" aria-modal="true" aria-labelledby="book-title" hidden>
+  <div class="page left">
+    <h1 id="book-title" tabindex="-1"></h1>
+    <p id="book-author"></p>
+    <p id="book-year"></p>
+    <div id="book-files"></div>
+    <button id="book-close" type="button">Close book</button>
+  </div>
+  <div class="page right">
+    <h2 id="book-heading">Download from</h2>
+    <ul id="book-copies"></ul>
+    <p id="book-note" role="status"></p>
+  </div>
+</article>
+
+<footer id="folder-bar" hidden>
+  <form id="folder-form">
+    <label for="folder">Books are saved in</label>
+    <input id="folder" type="text" spellcheck="false">
+    <button type="submit" id="folder-save">Save folder</button>
+    <button type="button" id="folder-choose" hidden>Choose folder</button>
+  </form>
+</footer>
+<noscript>This library needs JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

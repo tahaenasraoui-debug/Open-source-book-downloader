@@ -28,6 +28,7 @@ from book_downloader.downloader import (
 )
 from book_downloader.sources import (
     SOURCE_NAMES,
+    resolve_download_url,
     search_all_sources,
     search_google_books,
 )
@@ -237,7 +238,7 @@ class BookDownloaderApp:
         ttk.Label(title_box, text="Free Book Downloader", style="Header.TLabel").pack(anchor="w")
         ttk.Label(
             title_box,
-            text="Public-domain books from Project Gutenberg, Open Library & Google Books",
+            text="Simple mode: search several titles at once and download in bulk",
             style="Subtle.TLabel",
         ).pack(anchor="w")
 
@@ -725,7 +726,8 @@ class BookDownloaderApp:
                 result = self.row_data.get(row_id)
                 if not result:
                     continue
-                label, url = self._pick_format(result["formats"], preferred=preferred_fmt)
+                label, _url = self._pick_format(result["formats"], preferred=preferred_fmt)
+                url = resolve_download_url(result, label)
                 ext = FORMAT_EXTENSIONS.get(label, "bin")
                 dest_path = build_dest_path(result, ext, download_dir=target_dir)
 
